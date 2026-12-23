@@ -16,3 +16,16 @@ python -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 streamlit run app.py
+```
+
+The repository includes `models/model.pkl`. To regenerate it reproducibly:
+
+```bash
+python train_model.py
+```
+
+Set `MODEL_PATH` to load a model from another location:
+
+```bash
+MODEL_PATH=/absolute/path/to/model.pkl streamlit run app.py
+```

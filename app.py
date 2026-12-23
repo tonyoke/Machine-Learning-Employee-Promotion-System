@@ -1,10 +1,13 @@
 from pathlib import Path
+import os
 import joblib
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-MODEL_PATH = Path(__file__).parent / "models" / "model.pkl"
+MODEL_PATH = Path(
+    os.environ.get("MODEL_PATH", Path(__file__).resolve().parent / "models" / "model.pkl")
+).expanduser()
 EXPECTED_FEATURES = ["Experience_Years", "Performance_Score"]
 
 st.set_page_config(
