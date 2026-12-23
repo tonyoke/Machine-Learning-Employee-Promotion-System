@@ -1,0 +1,18 @@
+# Employee Performance Classifier (Streamlit)
+
+Industry-ready Streamlit web application serving a pre-trained scikit-learn `RandomForestClassifier` (`models/model.pkl`).
+
+## Features
+
+- Cached model loading via `@st.cache_resource`
+- Single-record interactive inference with class probabilities
+- Batch CSV scoring with downloadable results
+- Schema and numeric validation prior to inference
+
+## Local Setup
+
+```bash
+python -m venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+streamlit run app.py
