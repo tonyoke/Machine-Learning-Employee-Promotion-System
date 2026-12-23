@@ -4,8 +4,10 @@ Industry-ready Streamlit web application serving a pre-trained scikit-learn `Ran
 
 ## Features
 
+- Professional, responsive People Analytics interface
+- Executive-style model governance sidebar
+- Individual promotion-readiness assessment with confidence indicator
 - Cached model loading via `@st.cache_resource`
-- Single-record interactive inference with class probabilities
 - Batch CSV scoring with downloadable results
 - Schema and numeric validation prior to inference
 
