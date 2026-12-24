@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import os
+from html import escape
 from pathlib import Path
 
 import joblib
@@ -15,6 +16,12 @@ MODEL_PATH = Path(
 EXPECTED_FEATURES = ["Experience_Years", "Performance_Score"]
 PROFILE_IMAGE_URL = "https://avatars.githubusercontent.com/u/112217726?v=4"
 MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024
+PROFILE_IMAGE_MIME_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
 
 st.set_page_config(
     page_title="Okezie | Promotion Intelligence",
@@ -144,8 +151,13 @@ def main() -> None:
             if len(photo_bytes) > MAX_PROFILE_IMAGE_BYTES:
                 st.error("Choose a profile photo smaller than 5 MB.")
             else:
-                mime_type = uploaded_photo.type or "image/jpeg"
-                profile_image = f"data:{mime_type};base64,{base64.b64encode(photo_bytes).decode('ascii')}"
+                mime_type = PROFILE_IMAGE_MIME_TYPES.get(
+                    Path(uploaded_photo.name).suffix.lower()
+                )
+                if mime_type is None:
+                    st.error("Use a JPG, PNG, or WEBP image for the profile photo.")
+                else:
+                    profile_image = f"data:{mime_type};base64,{base64.b64encode(photo_bytes).decode('ascii')}"
         st.markdown(
             f'<div class="profile-card"><img class="profile-photo" src="{profile_image}" alt="Okezie profile photo"><div><div class="profile-name">Okezie</div><div class="profile-caption">People Analytics Lead</div></div></div>',
             unsafe_allow_html=True,
@@ -271,8 +283,10 @@ def main() -> None:
                 confidence = assessment["confidence"]
                 confidence_text = f"{confidence:.1%}" if confidence is not None else "Not provided by model"
                 confidence_width = f"{confidence * 100:.1f}%" if confidence is not None else "0%"
+                employee_display = escape(assessment["employee"])
+                department_display = escape(assessment["department"])
                 st.markdown(
-                    f'<div class="result-card{"" if ready else " watch"}"><div class="result-label">Model recommendation · {assessment["employee"]}</div><div class="result-value">{"Ready for review" if ready else "Development recommended"}</div><div style="color:#71818c;font-size:.86rem">{assessment["department"]} · {assessment["experience"]:g} years experience · performance {assessment["performance"]:g}/100</div><div style="color:#71818c;font-size:.84rem;margin-top:.7rem">Model confidence <strong style="color:#172a3a">{confidence_text}</strong></div><div class="confidence-track"><div class="confidence-fill" style="width:{confidence_width}"></div></div></div>',
+                    f'<div class="result-card{"" if ready else " watch"}"><div class="result-label">Model recommendation · {employee_display}</div><div class="result-value">{"Ready for review" if ready else "Development recommended"}</div><div style="color:#71818c;font-size:.86rem">{department_display} · {assessment["experience"]:g} years experience · performance {assessment["performance"]:g}/100</div><div style="color:#71818c;font-size:.84rem;margin-top:.7rem">Model confidence <strong style="color:#172a3a">{confidence_text}</strong></div><div class="confidence-track"><div class="confidence-fill" style="width:{confidence_width}"></div></div></div>',
                     unsafe_allow_html=True,
                 )
                 st.info("Review this result alongside role requirements, manager feedback, and the employee's growth context.")
