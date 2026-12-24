@@ -79,7 +79,12 @@ def apply_theme() -> None:
         @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
         :root { color-scheme: light; }
         html, body, [class*="css"] { font-family: 'DM Sans', sans-serif; }
-        .stApp { background: #f5f7f8; color: #172a3a; }
+        .stApp {
+            background: radial-gradient(ellipse at 88% 0%, rgba(20, 125, 112, .09), transparent 28rem),
+                        linear-gradient(180deg, #f9fbfc 0%, #eef3f6 100%);
+            background-attachment: fixed;
+            color: #172a3a;
+        }
         [data-testid="stHeader"] { background: transparent; }
         [data-testid="stToolbar"] { right: 1rem; }
         [data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid #e4e9ed; }
