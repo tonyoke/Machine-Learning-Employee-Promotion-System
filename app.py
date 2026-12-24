@@ -1,5 +1,8 @@
-from pathlib import Path
+from __future__ import annotations
+
+import base64
 import os
+from pathlib import Path
 
 import joblib
 import pandas as pd
@@ -10,10 +13,12 @@ MODEL_PATH = Path(
     os.environ.get("MODEL_PATH", Path(__file__).resolve().parent / "models" / "model.pkl")
 ).expanduser()
 EXPECTED_FEATURES = ["Experience_Years", "Performance_Score"]
+PROFILE_IMAGE_URL = "https://avatars.githubusercontent.com/u/112217726?v=4"
+MAX_PROFILE_IMAGE_BYTES = 5 * 1024 * 1024
 
 st.set_page_config(
-    page_title="People Intelligence | Promotion Analytics",
-    page_icon="📊",
+    page_title="Okezie | Promotion Intelligence",
+    page_icon="✦",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -33,384 +38,281 @@ def prepare_features(df: pd.DataFrame) -> pd.DataFrame:
     missing = [column for column in EXPECTED_FEATURES if column not in df.columns]
     if missing:
         raise ValueError(f"Missing required columns: {', '.join(missing)}")
+    if df.empty:
+        raise ValueError("The uploaded CSV has no employee records.")
 
     features = df[EXPECTED_FEATURES].apply(pd.to_numeric, errors="coerce")
     if features.isna().any().any():
-        raise ValueError("All feature values must be valid numeric values.")
+        raise ValueError("Experience and performance values must all be numeric.")
+    if not features["Experience_Years"].between(0, 60).all():
+        raise ValueError("Experience_Years must be between 0 and 60.")
+    if not features["Performance_Score"].between(0, 100).all():
+        raise ValueError("Performance_Score must be between 0 and 100.")
     return features
+
+
+def is_recommended(value) -> bool:
+    return str(value).strip().casefold() in {"1", "true", "promoted", "yes", "recommended"}
+
+
+def get_confidence(model, prediction, features: pd.DataFrame):
+    if not hasattr(model, "predict_proba"):
+        return None
+    probabilities = model.predict_proba(features)[0]
+    for model_class, probability in zip(model.classes_, probabilities):
+        if model_class == prediction:
+            return float(probability)
+    return None
 
 
 def apply_theme() -> None:
     st.markdown(
         """
         <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@700;800&display=swap');
-
-        html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
-        .stApp {
-            background: linear-gradient(135deg, #07111f 0%, #0d1b2e 55%, #10243d 100%);
-        }
-        [data-testid="stSidebar"] {
-            background: rgba(6, 17, 31, 0.96);
-            border-right: 1px solid rgba(148, 163, 184, 0.12);
-        }
-        [data-testid="stSidebar"] * { color: #dbe7f5; }
+        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
+        :root { color-scheme: light; }
+        html, body, [class*="css"] { font-family: 'DM Sans', sans-serif; }
+        .stApp { background: #f5f7f8; color: #172a3a; }
         [data-testid="stHeader"] { background: transparent; }
-        [data-testid="stToolbar"] { right: 1.25rem; }
-        .block-container {
-            max-width: 1180px;
-            padding-top: 2.25rem;
-            padding-bottom: 3rem;
-        }
-        .brand-eyebrow {
-            color: #7dd3fc;
-            font-size: 0.75rem;
-            font-weight: 700;
-            letter-spacing: 0.16em;
-            text-transform: uppercase;
-            margin-bottom: 0.4rem;
-        }
-        .hero-title {
-            color: #f8fafc;
-            font-family: 'Manrope', sans-serif;
-            font-size: clamp(2rem, 4vw, 3.25rem);
-            font-weight: 800;
-            letter-spacing: -0.04em;
-            line-height: 1.05;
-            margin: 0;
-        }
-        .hero-subtitle {
-            color: #94a3b8;
-            font-size: 1rem;
-            margin-top: 0.75rem;
-        }
-        .topbar {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 1.8rem;
-        }
-        .status-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 0.5rem;
-            background: rgba(16, 185, 129, 0.1);
-            border: 1px solid rgba(16, 185, 129, 0.25);
-            color: #6ee7b7;
-            border-radius: 999px;
-            padding: 0.48rem 0.75rem;
-            font-size: 0.78rem;
-            font-weight: 700;
-        }
-        .status-dot {
-            width: 7px;
-            height: 7px;
-            border-radius: 50%;
-            background: #34d399;
-            box-shadow: 0 0 12px #34d399;
-        }
-        .panel {
-            background: rgba(15, 31, 52, 0.88);
-            border: 1px solid rgba(148, 163, 184, 0.14);
-            border-radius: 16px;
-            box-shadow: 0 18px 45px rgba(2, 8, 23, 0.24);
-            padding: 1.35rem;
-        }
-        .panel-title {
-            color: #f1f5f9;
-            font-size: 1rem;
-            font-weight: 700;
-            margin-bottom: 0.15rem;
-        }
-        .panel-caption {
-            color: #8fa3ba;
-            font-size: 0.82rem;
-            margin-bottom: 1.15rem;
-        }
-        [data-testid="stMetric"] {
-            background: rgba(15, 31, 52, 0.88);
-            border: 1px solid rgba(148, 163, 184, 0.14);
-            border-radius: 14px;
-            padding: 1rem 1.15rem;
-        }
-        [data-testid="stMetricLabel"] { color: #94a3b8; }
-        [data-testid="stMetricValue"] { color: #f8fafc; }
-        .stTabs [data-baseweb="tab-list"] {
-            gap: 0.25rem;
-            background: rgba(15, 31, 52, 0.7);
-            border: 1px solid rgba(148, 163, 184, 0.12);
-            border-radius: 12px;
-            padding: 0.3rem;
-            width: fit-content;
-        }
-        .stTabs [data-baseweb="tab"] {
-            height: 42px;
-            color: #94a3b8;
-            border-radius: 8px;
-            padding: 0 1rem;
-        }
-        .stTabs [aria-selected="true"] {
-            background: #2563eb;
-            color: #ffffff;
-        }
-        .stTabs [data-baseweb="tab-highlight"] { background: transparent; }
-        .stTabs [data-baseweb="tab-border"] { background: transparent; }
-        label[data-testid="stWidgetLabel"] p {
-            color: #cbd5e1;
-            font-size: 0.82rem;
-            font-weight: 600;
-        }
-        [data-testid="stNumberInput"] input {
-            background: #091728;
-            color: #f8fafc;
-            border: 1px solid rgba(148, 163, 184, 0.22);
-            border-radius: 10px;
-        }
-        .stButton > button {
-            background: linear-gradient(135deg, #2563eb, #4f46e5);
-            color: #fff;
-            border: 0;
-            border-radius: 10px;
-            height: 44px;
-            padding: 0 1.35rem;
-            font-weight: 700;
-            box-shadow: 0 10px 24px rgba(37, 99, 235, 0.22);
-        }
-        .stButton > button:hover {
-            border: 0;
-            background: linear-gradient(135deg, #3b82f6, #6366f1);
-            color: #fff;
-        }
-        [data-testid="stFileUploader"] section {
-            background: rgba(9, 23, 40, 0.75);
-            border: 1px dashed rgba(125, 211, 252, 0.35);
-            border-radius: 14px;
-        }
-        [data-testid="stDataFrame"] {
-            border: 1px solid rgba(148, 163, 184, 0.12);
-            border-radius: 12px;
-            overflow: hidden;
-        }
-        .result-card {
-            border-radius: 16px;
-            padding: 1.35rem;
-            margin-top: 0.4rem;
-            border: 1px solid rgba(52, 211, 153, 0.24);
-            background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(15, 31, 52, 0.72));
-        }
-        .result-card.watch {
-            border-color: rgba(251, 191, 36, 0.28);
-            background: linear-gradient(135deg, rgba(245, 158, 11, 0.13), rgba(15, 31, 52, 0.72));
-        }
-        .result-label {
-            color: #94a3b8;
-            font-size: 0.75rem;
-            text-transform: uppercase;
-            letter-spacing: 0.12em;
-            font-weight: 700;
-        }
-        .result-value {
-            color: #f8fafc;
-            font-family: 'Manrope', sans-serif;
-            font-size: 1.65rem;
-            font-weight: 800;
-            margin: 0.25rem 0;
-        }
-        .confidence-track {
-            height: 8px;
-            border-radius: 999px;
-            background: rgba(148, 163, 184, 0.16);
-            overflow: hidden;
-            margin-top: 0.85rem;
-        }
-        .confidence-fill {
-            height: 100%;
-            border-radius: 999px;
-            background: linear-gradient(90deg, #10b981, #38bdf8);
-        }
+        [data-testid="stToolbar"] { right: 1rem; }
+        [data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid #e4e9ed; }
+        [data-testid="stSidebar"] > div { padding-top: 1.4rem; }
+        .block-container { max-width: 1320px; padding-top: 2rem; padding-bottom: 3rem; }
+        .side-brand { color: #168b79; font-size: .72rem; font-weight: 800; letter-spacing: .15em; text-transform: uppercase; }
+        .profile-card { display:flex; align-items:center; gap: .9rem; padding: 1rem 0 1.2rem; }
+        .profile-photo { width: 76px; height: 76px; object-fit: cover; object-position: center 24%; border-radius: 50%; border: 3px solid #d6f0e9; box-shadow: 0 4px 14px #173b341c; }
+        .profile-name { color:#172a3a; font-family:'Manrope',sans-serif; font-size:1.15rem; font-weight:800; line-height:1.2; }
+        .profile-caption { color:#71818c; font-size:.78rem; margin-top:.3rem; }
+        .hero-eyebrow { color:#168b79; font-size:.73rem; font-weight:800; letter-spacing:.15em; text-transform:uppercase; margin-bottom:.45rem; }
+        .hero-title { color:#172a3a; font-family:'Manrope',sans-serif; font-size:clamp(2rem,4vw,3.2rem); font-weight:800; letter-spacing:-.045em; line-height:1.05; margin:0; }
+        .hero-subtitle { color:#71818c; font-size:1rem; margin-top:.7rem; }
+        .topbar { display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:1.8rem; }
+        .live-badge { display:inline-flex; align-items:center; gap:.5rem; background:#e8f7f2; color:#167a6d; border:1px solid #c9ebe1; border-radius:999px; padding:.5rem .8rem; font-size:.78rem; font-weight:700; white-space:nowrap; }
+        .live-dot { width:7px; height:7px; border-radius:50%; background:#20a987; box-shadow:0 0 10px #20a98780; }
+        .stTabs [data-baseweb="tab-list"] { gap:.35rem; background:#fff; border:1px solid #e4e9ed; border-radius:12px; padding:.35rem; }
+        .stTabs [data-baseweb="tab"] { color:#71818c; border-radius:8px; height:42px; padding:0 1rem; }
+        .stTabs [aria-selected="true"] { background:#e7f5f1; color:#147866; }
+        .stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"] { background:transparent; }
+        [data-testid="stMetric"] { background:#fff; border:1px solid #e4e9ed; border-radius:14px; padding:1rem 1.1rem; box-shadow:0 5px 18px #1a344009; }
+        [data-testid="stMetricLabel"] { color:#71818c; }
+        [data-testid="stMetricValue"] { color:#172a3a; }
+        [data-testid="stWidgetLabel"] p { color:#344b5b; font-size:.83rem; font-weight:650; }
+        [data-testid="stNumberInput"] input, [data-testid="stTextInput"] input { background:#fff; border:1px solid #dce4e8; border-radius:9px; color:#172a3a; }
+        [data-testid="stSelectbox"] div[data-baseweb="select"] > div { background:#fff; border-color:#dce4e8; border-radius:9px; }
+        .stButton > button, .stFormSubmitButton > button { background:#147d70; border:0; border-radius:9px; color:#fff; min-height:44px; padding:0 1.25rem; font-weight:700; box-shadow:0 5px 14px #147d7025; }
+        .stButton > button:hover, .stFormSubmitButton > button:hover { background:#0f6c61; color:#fff; border:0; }
+        [data-testid="stFileUploader"] section { background:#fff; border:1px dashed #9ccfc3; border-radius:12px; }
+        [data-testid="stDataFrame"] { border:1px solid #e4e9ed; border-radius:12px; overflow:hidden; }
+        .section-title { color:#172a3a; font-family:'Manrope',sans-serif; font-size:1.05rem; font-weight:800; margin-bottom:.25rem; }
+        .section-caption { color:#71818c; font-size:.84rem; margin-bottom:1rem; }
+        .surface { background:#fff; border:1px solid #e4e9ed; border-radius:15px; padding:1.2rem 1.3rem; box-shadow:0 5px 18px #1a344009; }
+        .result-card { background:linear-gradient(140deg,#eaf8f3,#fff 80%); border:1px solid #c9ebe1; border-radius:15px; padding:1.3rem; }
+        .result-card.watch { background:linear-gradient(140deg,#fff7e8,#fff 80%); border-color:#f1dfb5; }
+        .result-label { color:#71818c; font-size:.73rem; font-weight:800; letter-spacing:.11em; text-transform:uppercase; }
+        .result-value { color:#172a3a; font-family:'Manrope',sans-serif; font-size:1.5rem; font-weight:800; margin:.4rem 0; }
+        .confidence-track { background:#e4e9ed; border-radius:99px; height:8px; margin-top:.9rem; overflow:hidden; }
+        .confidence-fill { background:linear-gradient(90deg,#22a887,#67c7a8); border-radius:99px; height:100%; }
+        .privacy-note { color:#667986; font-size:.8rem; line-height:1.5; background:#f0f5f6; border-radius:10px; padding:.8rem .9rem; }
+        @media (max-width: 700px) { .topbar { align-items:flex-start; flex-direction:column; } }
         </style>
         """,
         unsafe_allow_html=True,
     )
 
 
-apply_theme()
-
-
 def main() -> None:
+    apply_theme()
     try:
         model = load_model(MODEL_PATH)
-    except Exception as exc:
-        st.error(f"Failed to load model: {exc}")
+    except (FileNotFoundError, ValueError, OSError, EOFError, ModuleNotFoundError) as exc:
+        st.error(f"The promotion model could not be loaded: {exc}")
         st.stop()
 
     model_features = list(getattr(model, "feature_names_in_", EXPECTED_FEATURES))
-    classes = list(getattr(model, "classes_", [0, 1]))
+    profile_image = PROFILE_IMAGE_URL
 
     with st.sidebar:
+        st.markdown('<div class="side-brand">People intelligence</div>', unsafe_allow_html=True)
+        uploaded_photo = st.file_uploader(
+            "Profile photo",
+            type=["jpg", "jpeg", "png", "webp"],
+            help="Upload a portrait to show it on this dashboard. Maximum size: 5 MB.",
+            label_visibility="collapsed",
+        )
+        if uploaded_photo is not None:
+            photo_bytes = uploaded_photo.getvalue()
+            if len(photo_bytes) > MAX_PROFILE_IMAGE_BYTES:
+                st.error("Choose a profile photo smaller than 5 MB.")
+            else:
+                mime_type = uploaded_photo.type or "image/jpeg"
+                profile_image = f"data:{mime_type};base64,{base64.b64encode(photo_bytes).decode('ascii')}"
         st.markdown(
-            """
-            <div style="padding: 0.15rem 0 1.35rem;">
-                <div style="color:#60a5fa;font-size:.72rem;font-weight:800;letter-spacing:.14em;">PEOPLE OPS</div>
-                <div style="color:#f8fafc;font-family:'Manrope',sans-serif;font-size:1.25rem;font-weight:800;margin-top:.25rem;">Talent Intelligence</div>
-            </div>
-            """,
+            f'<div class="profile-card"><img class="profile-photo" src="{profile_image}" alt="Okezie profile photo"><div><div class="profile-name">Okezie</div><div class="profile-caption">People Analytics Lead</div></div></div>',
             unsafe_allow_html=True,
         )
-        st.markdown("### Model Governance")
-        st.caption("Live inference environment")
+        st.divider()
+        st.markdown("**Model health**")
+        st.caption("Live inference · decision support")
         st.metric("Algorithm", type(model).__name__)
-        st.metric("Decision Trees", getattr(model, "n_estimators", "N/A"))
-        st.metric("Input Features", len(model_features))
-        st.divider()
-        st.markdown("**Input schema**")
+        st.metric("Input signals", len(model_features))
+        st.markdown("**Scored features**")
         for feature in model_features:
-            st.code(feature)
+            st.code(feature, language=None)
         st.divider()
-        st.caption("Predictions support decisions; they do not replace manager review.")
+        st.caption("Recommendations are decision support—not an automatic promotion decision.")
 
     st.markdown(
         """
-        <div class="topbar">
-            <div>
-                <div class="brand-eyebrow">People Analytics / Decision Support</div>
-                <h1 class="hero-title">Promotion Readiness</h1>
-                <div class="hero-subtitle">Employee performance classification and workforce insights</div>
-            </div>
-            <div class="status-badge"><span class="status-dot"></span>Model operational</div>
-        </div>
+        <div class="topbar"><div>
+            <div class="hero-eyebrow">Talent operations / Decision support</div>
+            <h1 class="hero-title">Promotion intelligence</h1>
+            <div class="hero-subtitle">A clearer, more thoughtful way to evaluate employee readiness.</div>
+        </div><div class="live-badge"><span class="live-dot"></span>Model operational</div></div>
         """,
         unsafe_allow_html=True,
     )
 
-    tab_single, tab_batch = st.tabs(["Individual Assessment", "Batch Evaluation"])
+    overview_tab, individual_tab, batch_tab = st.tabs(
+        ["Overview", "Individual assessment", "Batch evaluation"]
+    )
+    assessments = st.session_state.setdefault("assessments", [])
 
-    with tab_single:
-        col_input, col_result = st.columns([1.25, 0.75], gap="large")
+    with overview_tab:
+        total = len(assessments)
+        recommended = sum(item["recommended"] for item in assessments)
+        average_score = (
+            sum(item["performance"] for item in assessments) / total if total else 0
+        )
+        metric1, metric2, metric3 = st.columns(3)
+        metric1.metric("Assessments this session", f"{total:,}")
+        metric2.metric("Ready for review", f"{recommended:,}")
+        metric3.metric("Average performance score", f"{average_score:.1f}" if total else "—")
 
-        with col_input:
+        left, right = st.columns([1.2, 0.8], gap="large")
+        with left:
+            st.markdown('<div class="section-title">Start with an employee profile</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-caption">Capture only the information needed for a consistent, model-supported assessment.</div>', unsafe_allow_html=True)
             st.markdown(
-                '<div class="panel-title">Employee profile</div>'
-                '<div class="panel-caption">Enter the validated factors used by the model.</div>',
+                '<div class="surface"><strong>Individual assessment</strong><br><span style="color:#71818c;font-size:.86rem">Enter employee context and the two model inputs, then review the recommendation and confidence.</span><br><br><strong>Batch evaluation</strong><br><span style="color:#71818c;font-size:.86rem">Upload a CSV to score a cohort in one pass and download the enriched results.</span></div>',
                 unsafe_allow_html=True,
             )
-            input_col1, input_col2 = st.columns(2)
-            with input_col1:
-                experience_years = st.number_input(
-                    "Years of experience",
-                    min_value=0.0,
-                    max_value=60.0,
-                    value=3.0,
-                    step=0.5,
+            if assessments:
+                st.markdown("#### Recent assessments")
+                recent = pd.DataFrame(assessments[-5:][::-1])
+                st.dataframe(
+                    recent[["employee", "department", "experience", "performance", "decision"]],
+                    use_container_width=True,
+                    hide_index=True,
                 )
-            with input_col2:
-                performance_score = st.number_input(
-                    "Performance score",
-                    min_value=0.0,
-                    max_value=100.0,
-                    value=75.0,
-                    step=0.5,
-                )
+        with right:
+            st.markdown('<div class="section-title">Built for responsible use</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-caption">Keep people—not scores—at the center of every decision.</div>', unsafe_allow_html=True)
+            st.markdown(
+                '<div class="privacy-note"><strong>Human review required</strong><br>Use the model output as one signal in a broader review. Consider role expectations, growth opportunities, and documented evidence before acting.<br><br><strong>Focused inputs</strong><br>Only years of experience and performance score are sent to the model. Employee name and department are context for the reviewer, not prediction features.</div>',
+                unsafe_allow_html=True,
+            )
 
-            if st.button("Run assessment", type="primary", use_container_width=False):
-                input_df = pd.DataFrame(
-                    [[experience_years, performance_score]],
-                    columns=EXPECTED_FEATURES,
+    with individual_tab:
+        input_col, result_col = st.columns([1.1, 0.9], gap="large")
+        with input_col:
+            st.markdown('<div class="section-title">Employee profile</div>', unsafe_allow_html=True)
+            st.markdown('<div class="section-caption">Add the employee context and validated model inputs below.</div>', unsafe_allow_html=True)
+            with st.form("individual_assessment"):
+                employee_name = st.text_input("Employee name", placeholder="e.g. Alex Morgan")
+                department = st.selectbox(
+                    "Department",
+                    ["Engineering", "Product", "Operations", "Sales", "Finance", "People", "Other"],
                 )
-                prediction = model.predict(input_df)[0]
-                st.session_state["prediction"] = prediction
+                first, second = st.columns(2)
+                with first:
+                    experience_years = st.number_input(
+                        "Years of experience", min_value=0.0, max_value=60.0, value=3.0, step=0.5
+                    )
+                with second:
+                    performance_score = st.number_input(
+                        "Performance score", min_value=0.0, max_value=100.0, value=75.0, step=0.5
+                    )
+                submitted = st.form_submit_button("Evaluate readiness", type="primary")
 
-                if hasattr(model, "predict_proba"):
-                    probabilities = model.predict_proba(input_df)[0]
-                    class_probabilities = dict(zip(classes, probabilities))
-                    st.session_state["confidence"] = float(class_probabilities[prediction])
+            if submitted:
+                if not employee_name.strip():
+                    st.error("Enter an employee name to create an assessment.")
                 else:
-                    st.session_state["confidence"] = None
+                    features = pd.DataFrame(
+                        [[experience_years, performance_score]], columns=EXPECTED_FEATURES
+                    )
+                    try:
+                        prediction = model.predict(features)[0]
+                        confidence = get_confidence(model, prediction, features)
+                        ready = is_recommended(prediction)
+                        assessment = {
+                            "employee": employee_name.strip(),
+                            "department": department,
+                            "experience": experience_years,
+                            "performance": performance_score,
+                            "decision": "Ready for review" if ready else "Development recommended",
+                            "recommended": ready,
+                            "confidence": confidence,
+                        }
+                        st.session_state["assessments"].append(assessment)
+                        st.session_state["latest_assessment"] = assessment
+                    except (ValueError, TypeError, KeyError) as exc:
+                        st.error(f"Assessment failed: {exc}")
 
-        with col_result:
-            prediction = st.session_state.get("prediction")
-            confidence = st.session_state.get("confidence")
-
-            if prediction is None:
+        with result_col:
+            assessment = st.session_state.get("latest_assessment")
+            if assessment is None:
                 st.markdown(
-                    """
-                    <div class="panel">
-                        <div class="panel-title">Assessment result</div>
-                        <div class="panel-caption">Run an assessment to generate a decision-ready result.</div>
-                        <div style="height:7.5rem;display:flex;align-items:center;justify-content:center;border:1px solid rgba(148,163,184,.10);border-radius:12px;color:#64748b;font-size:.86rem;">
-                            Awaiting employee profile
-                        </div>
-                    </div>
-                    """,
+                    '<div class="surface"><div class="section-title">Assessment result</div><div class="section-caption">Your decision-support summary will appear here.</div><div style="height:8rem;display:flex;align-items:center;justify-content:center;border:1px dashed #dce4e8;border-radius:11px;color:#8a9aa4;font-size:.88rem">Awaiting employee profile</div></div>',
                     unsafe_allow_html=True,
                 )
             else:
-                ready = str(prediction) in {"1", "True", "Promoted", "Yes"}
-                label = "Promotion recommended" if ready else "Additional development"
-                card_class = "result-card" if ready else "result-card watch"
-                confidence_text = (
-                    f"{confidence:.1%}" if confidence is not None else "Not available"
-                )
+                ready = assessment["recommended"]
+                confidence = assessment["confidence"]
+                confidence_text = f"{confidence:.1%}" if confidence is not None else "Not provided by model"
                 confidence_width = f"{confidence * 100:.1f}%" if confidence is not None else "0%"
-
                 st.markdown(
-                    f"""
-                    <div class="{card_class}">
-                        <div class="result-label">Model decision</div>
-                        <div class="result-value">{label}</div>
-                        <div style="color:#94a3b8;font-size:.82rem;">Confidence <strong style="color:#f8fafc;">{confidence_text}</strong></div>
-                        <div class="confidence-track"><div class="confidence-fill" style="width:{confidence_width};"></div></div>
-                    </div>
-                    """,
+                    f'<div class="result-card{"" if ready else " watch"}"><div class="result-label">Model recommendation · {assessment["employee"]}</div><div class="result-value">{"Ready for review" if ready else "Development recommended"}</div><div style="color:#71818c;font-size:.86rem">{assessment["department"]} · {assessment["experience"]:g} years experience · performance {assessment["performance"]:g}/100</div><div style="color:#71818c;font-size:.84rem;margin-top:.7rem">Model confidence <strong style="color:#172a3a">{confidence_text}</strong></div><div class="confidence-track"><div class="confidence-fill" style="width:{confidence_width}"></div></div></div>',
                     unsafe_allow_html=True,
                 )
+                st.info("Review this result alongside role requirements, manager feedback, and the employee's growth context.")
 
-    with tab_batch:
-        st.markdown(
-            '<div class="panel-title">Workforce batch evaluation</div>'
-            '<div class="panel-caption">Upload a CSV with Experience_Years and Performance_Score columns.</div>',
-            unsafe_allow_html=True,
-        )
-        uploaded_file = st.file_uploader(
-            "Choose a CSV file",
-            type=["csv"],
-            label_visibility="collapsed",
-        )
-
+    with batch_tab:
+        st.markdown('<div class="section-title">Evaluate an employee cohort</div>', unsafe_allow_html=True)
+        st.markdown('<div class="section-caption">Upload a CSV containing Experience_Years and Performance_Score. Other columns are preserved in the downloadable results.</div>', unsafe_allow_html=True)
+        uploaded_file = st.file_uploader("Choose a CSV file", type=["csv"], key="batch_upload")
         if uploaded_file is not None:
             try:
                 raw_df = pd.read_csv(uploaded_file)
                 features_df = prepare_features(raw_df)
                 predictions = model.predict(features_df)
-
                 result_df = raw_df.copy()
                 result_df["prediction"] = predictions
-
+                result_df["recommendation"] = [
+                    "Ready for review" if is_recommended(value) else "Development recommended"
+                    for value in predictions
+                ]
                 if hasattr(model, "predict_proba"):
                     probabilities = model.predict_proba(features_df)
-                    for index, cls in enumerate(classes):
-                        result_df[f"probability_{cls}"] = probabilities[:, index].round(4)
+                    for index, model_class in enumerate(model.classes_):
+                        result_df[f"probability_{model_class}"] = probabilities[:, index].round(4)
 
-                metric_col1, metric_col2, metric_col3 = st.columns(3)
-                metric_col1.metric("Records evaluated", f"{len(result_df):,}")
-                promoted_count = sum(
-                    str(value) in {"1", "True", "Promoted", "Yes"}
-                    for value in result_df["prediction"]
-                )
-                metric_col2.metric("Recommendations", f"{promoted_count:,}")
-                metric_col3.metric(
+                recommendation_count = sum(is_recommended(value) for value in predictions)
+                metric1, metric2, metric3 = st.columns(3)
+                metric1.metric("Employees evaluated", f"{len(result_df):,}")
+                metric2.metric("Ready for review", f"{recommendation_count:,}")
+                metric3.metric(
                     "Recommendation rate",
-                    f"{promoted_count / len(result_df):.1%}" if len(result_df) else "0%",
+                    f"{recommendation_count / len(result_df):.1%}",
                 )
-
                 st.dataframe(result_df, use_container_width=True, hide_index=True)
                 st.download_button(
-                    "Download evaluation",
+                    "Download evaluation results",
                     data=result_df.to_csv(index=False).encode("utf-8"),
                     file_name="promotion_evaluation.csv",
                     mime="text/csv",
                 )
-            except Exception as exc:
+            except (pd.errors.ParserError, UnicodeDecodeError, ValueError, TypeError, KeyError) as exc:
                 st.error(f"Batch evaluation failed: {exc}")
 
 
